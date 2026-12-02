@@ -289,7 +289,8 @@ class WatchedClientsTest(ConnectionTestCase):
         super().setUp()
         self.settings = replace(self.settings, use_hoptodesk=True, use_filezilla=True)
         store.save_settings(self.settings)
-        for name, value in (("START_GRACE", 0.0), ("WATCH_INTERVAL", 0.0)):
+        for name, value in (("START_GRACE", 0.0), ("WATCH_INTERVAL", 0.0),
+                            ("CONNECT_WAIT", 0.0)):
             patcher = mock.patch(f"corridoor.connection.{name}", value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -316,14 +317,38 @@ class WatchedClientsTest(ConnectionTestCase):
         self.assertIn("HopToDesk closed.", self.log_text())
         self.assertTrue(connection.can_add("filezilla"))  # can be opened again
 
-    def test_the_program_is_found_by_its_file_name(self) -> None:
-        asked: list[str] = []
-        self.running_programs = True
+    def test_filezilla_is_found_by_its_file_name_and_hoptodesk_by_its_connection(
+            self) -> None:
+        names: list[str] = []
+        peers: list[tuple[str, int]] = []
         with mock.patch("corridoor.winapi.process_running",
-                        lambda image: asked.append(image) or True):
+                        lambda image: names.append(image) or True),                 mock.patch("corridoor.winapi.tcp_owners",
+                           lambda address, port: peers.append((address, port)) or [1]):
             self.open_both()
             time.sleep(0.5)
-        self.assertEqual(set(asked), {"hoptodesk.exe", "filezilla.exe"})
+        self.assertEqual(set(names), {"filezilla.exe"})
+        self.assertEqual(set(peers), {("127.0.0.1", int(self.settings.hoptodesk_port))})
+
+    def test_the_background_program_does_not_keep_a_hoptodesk_row(self) -> None:
+        """HopToDesk's service and tray keep running; only the connection counts."""
+        self.open_both()
+        with mock.patch("corridoor.winapi.process_running", lambda image: True),                 mock.patch("corridoor.winapi.tcp_owners", lambda address, port: []):
+            self.wait_until(lambda: self.titles() == ["SSH #1", "FileZilla"])
+        self.assertIn("HopToDesk closed.", self.log_text())
+
+    def test_a_session_that_is_still_connecting_is_kept(self) -> None:
+        with mock.patch("corridoor.connection.CONNECT_WAIT", 60.0),                 mock.patch("corridoor.winapi.tcp_owners", lambda address, port: []):
+            self.open_both()
+            time.sleep(0.8)
+            self.assertIn("HopToDesk", self.titles())
+
+    def test_one_missing_look_does_not_end_a_connected_session(self) -> None:
+        answers = iter([[1], [1], [], [1]])  # up, up, a gap, up again
+        with mock.patch("corridoor.winapi.tcp_owners",
+                        lambda address, port: next(answers, [1])):
+            self.open_both()
+            time.sleep(1.0)
+            self.assertIn("HopToDesk", self.titles())
 
     def test_a_young_session_is_not_judged(self) -> None:
         with mock.patch("corridoor.connection.START_GRACE", 60.0):

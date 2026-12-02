@@ -52,6 +52,12 @@ is held while a process is started or stopped.
   is an explicit `terminate()`. HopToDesk is not in the job, because it may hand
   the request over to an already running instance, so it is only listed and
   removed from the list, never killed. FileZilla is treated the same way.
+- A HopToDesk row leaves the list when no process has a live TCP connection to the
+  target and its port (`winapi.tcp_owners`, IPv4). The program itself cannot be watched
+  by name: its service and tray processes run with no session open. The row is kept
+  for 30 s while the connection is still being made, and a connected session must be
+  missing in two looks in a row (a reconnect takes a moment). FileZilla has no such
+  signal and is still watched by its file name.
 
 The GUI never calls the logic directly from the Tk thread. A job runs on a
 background thread and reports only through the `corridoor` logger; the GUI moves

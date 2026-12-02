@@ -38,11 +38,18 @@ POLL: float = 0.2          # seconds between two looks at the sessions
 CLOSE_TIMEOUT: float = 5.0  # seconds a PuTTY window gets before it is killed
 # PuTTY reads the password file while parsing its command line; delete it after.
 PWFILE_LIFETIME: float = 10.0
-# HopToDesk and FileZilla hand the request to a running instance and exit; such a
-# session is over when no program of that name runs any more. Do not judge in the
-# first seconds, and look only now and then (the process list is read each time).
+# HopToDesk and FileZilla hand the request to a running instance and exit. A
+# FileZilla session is over when no program of that name runs any more; a
+# HopToDesk one when nothing is connected to the target (see CONNECT_WAIT). Do not
+# judge in the first seconds, and look only now and then (the lists are read each time).
 START_GRACE: float = 5.0
 WATCH_INTERVAL: float = 2.0
+# HopToDesk keeps background processes (service, tray) running without a session,
+# so it is watched by its TCP connection to the target instead. A session that
+# never showed a connection is given this long (seconds) to open one, and one that
+# did must be missing in this many looks in a row (it may reconnect for a moment).
+CONNECT_WAIT: float = 30.0
+MISSED_LOOKS: int = 2
 
 SSH: str = "ssh"
 HOPTODESK: str = "hoptodesk"
@@ -68,7 +75,11 @@ class ClientSession:
         password_deleted: True once the password file has been removed.
         image: File name of the HopToDesk or FileZilla program (``filezilla.exe``),
             used to see whether it still runs.
+        peer: Address and port a HopToDesk session connects to. Its connection
+            is the sign of the session, because the program itself keeps running.
         checked: ``time.monotonic()`` of the last look at the process list.
+        connected: True once the connection to ``peer`` has been seen.
+        missed: How many looks in a row found no connection.
     """
 
     number: int
@@ -78,7 +89,10 @@ class ClientSession:
     password: Optional[Secret] = None
     password_deleted: bool = False
     image: str = ""
+    peer: Optional[tuple[str, int]] = None
     checked: float = 0.0
+    connected: bool = False
+    missed: int = 0
 
     @property
     def title(self) -> str:
@@ -92,10 +106,12 @@ class ClientSession:
     def ended(self) -> bool:
         """Return True if the client is known to be gone.
 
-        PuTTY: its process has ended. HopToDesk and FileZilla: the process that
-        was started has ended **and** no program with that file name runs any
-        more (they usually hand the request over to a running instance). If the
-        process list cannot be read, the session is assumed to be alive.
+        PuTTY: its process has ended. HopToDesk: the process that was started
+        has ended **and** nothing is connected to the target any more (its
+        background processes never end, so its name says nothing). FileZilla:
+        the process that was started has ended **and** no program with that file
+        name runs any more. If the lists cannot be read, the session is assumed
+        to be alive.
         """
         if self.kind == SSH:
             return self.process.poll() is not None
@@ -106,9 +122,18 @@ class ClientSession:
             return False
         self.checked = now
         try:
-            return not winapi.process_running(self.image)
+            if self.peer is None:
+                return not winapi.process_running(self.image)
+            alive = bool(winapi.tcp_owners(*self.peer))
         except OSError:
             return False
+        if alive:
+            self.connected, self.missed = True, 0
+            return False
+        if not self.connected and now - self.started < CONNECT_WAIT:
+            return False  # still connecting, or waiting for the password
+        self.missed += 1
+        return self.missed >= MISSED_LOOKS
 
 
 class Connection:
@@ -278,9 +303,11 @@ class Connection:
         settings = session.settings
         program = {HOPTODESK: settings.hoptodesk_exe,
                    FILEZILLA: settings.filezilla_exe}.get(kind, "")
+        peer = (self.target_ip, int(settings.hoptodesk_port))             if kind == HOPTODESK else None
         client = ClientSession(self._next_number, kind, process,
                                time.monotonic(), secret,
-                               image=Path(program).name if program else "")
+                               image=Path(program).name if program else "",
+                               peer=peer)
         self._next_number += 1
         with self._lock:
             self._clients.append(client)

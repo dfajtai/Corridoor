@@ -10,6 +10,7 @@ import ctypes
 import functools
 import logging
 import os
+import socket
 import subprocess
 from contextlib import contextmanager
 from ctypes import wintypes
@@ -21,6 +22,10 @@ from .errors import StepError
 log = logging.getLogger("corridoor")
 
 CRYPTPROTECT_UI_FORBIDDEN: int = 0x1
+AF_INET: int = 2
+TCP_TABLE_OWNER_PID_ALL: int = 5
+ERROR_INSUFFICIENT_BUFFER: int = 122
+TCP_LIVE_STATES: tuple[int, ...] = (3, 4, 5)  # SYN_SENT, SYN_RCVD, ESTABLISHED
 ERROR_ALREADY_EXISTS: int = 183
 # Job object: information class and the flag "kill the members with the job".
 JOB_EXTENDED_LIMIT_INFORMATION: int = 9
@@ -547,6 +552,60 @@ class ProcessEntry(ctypes.Structure):
         ("parent_id", wintypes.DWORD), ("priority", ctypes.c_long),
         ("flags", wintypes.DWORD), ("exe_file", ctypes.c_wchar * 260),
     ]
+
+
+class TcpRow(ctypes.Structure):
+    """Win32 MIB_TCPROW_OWNER_PID (an IPv4 TCP connection and its process)."""
+
+    _fields_ = [
+        ("state", wintypes.DWORD), ("local_address", wintypes.DWORD),
+        ("local_port", wintypes.DWORD), ("remote_address", wintypes.DWORD),
+        ("remote_port", wintypes.DWORD), ("process_id", wintypes.DWORD),
+    ]
+
+
+def tcp_owners(address: str, port: int) -> list[int]:
+    """Return the processes with a live TCP connection to ``address:port``.
+
+    "Live" means connecting, or established; closing and TIME_WAIT connections do
+    not count. Only IPv4 is looked at (the tunnel routes only an IPv4 address).
+    This tells a HopToDesk *session* from the HopToDesk background processes,
+    which keep running when no session is open.
+
+    Args:
+        address: IPv4 address of the remote end.
+        port: TCP port of the remote end.
+
+    Raises:
+        OSError: If the connection table cannot be read.
+    """
+    iphlpapi = ctypes.WinDLL("iphlpapi", use_last_error=True)
+    function = iphlpapi.GetExtendedTcpTable
+    function.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.DWORD),
+                         wintypes.BOOL, wintypes.ULONG, ctypes.c_int, wintypes.ULONG]
+    function.restype = wintypes.DWORD
+    size = wintypes.DWORD(0)
+    buffer = ctypes.create_string_buffer(0)
+    for _ in range(5):  # the table can grow between the two calls
+        result = function(buffer, ctypes.byref(size), False, AF_INET,
+                          TCP_TABLE_OWNER_PID_ALL, 0)
+        if result == 0:
+            break
+        if result != ERROR_INSUFFICIENT_BUFFER:
+            raise OSError(result, "GetExtendedTcpTable failed")
+        buffer = ctypes.create_string_buffer(size.value)
+    else:
+        raise OSError("the TCP connection table keeps growing")
+    count = ctypes.c_uint32.from_buffer(buffer).value
+    rows = (TcpRow * count).from_buffer(buffer, 4)
+    wanted = int.from_bytes(socket.inet_aton(address), "little")
+    owners: list[int] = []
+    for row in rows:
+        remote_port = socket.ntohs(row.remote_port & 0xFFFF)
+        if (row.remote_address == wanted and remote_port == port
+                and row.state in TCP_LIVE_STATES):
+            owners.append(row.process_id)
+    return owners
 
 
 def process_running(image: str) -> bool:

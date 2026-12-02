@@ -12,7 +12,8 @@ What is replaced:
 * ``winapi.exit_event``         a file instead of a Windows event
 * ``winapi.kill_on_close_job``  no job object
 * ``winapi.is_admin``           False (tests of limited clients turn it on)
-* ``winapi.process_running``    True (HopToDesk / FileZilla seem to be open)
+* ``winapi.process_running``    True (FileZilla seems to be open)
+* ``winapi.tcp_owners``         a process is connected (HopToDesk session is open)
 * ``net.ping``                  the answer is ``self.ping_reply``
 * ``store.SECRET_DIR`` & co.    a temporary folder
 * ``subprocess.Popen``          a script in the fake ``bin`` folder is started
@@ -197,6 +198,8 @@ class SessionTestCase(unittest.TestCase):
         self.running_programs = True  # answer of the fake process list
         patch("corridoor.winapi.process_running",
               lambda image: self.running_programs)
+        patch("corridoor.winapi.tcp_owners",
+              lambda address, port: [1234] if self.running_programs else [])
         patch("corridoor.winapi.kill_on_close_job",
               lambda: contextlib.nullcontext(lambda process: None))
         self.ping_reply = True
