@@ -6,7 +6,8 @@ tiny Python scripts that behave like the real ones for the purpose of a test.
 
 What is replaced:
 
-* ``winapi.dpapi``              a reversible XOR instead of encryption
+* ``winapi.dpapi``              a reversible XOR instead of encryption; it also
+                                checks the entropy, like the real one
 * ``winapi.single_instance``    no mutex
 * ``winapi.exit_event``         a file instead of a Windows event
 * ``winapi.kill_on_close_job``  no job object
@@ -19,6 +20,7 @@ What is replaced:
 """
 
 import contextlib
+import hashlib
 import json
 import logging
 import socket
@@ -114,6 +116,16 @@ with open({marker!r}, "w") as stream:
 GOOD_PROBE = ("command=/usr/bin/hoptodesk", "service=active", "processes=2")
 
 
+def fake_dpapi(data: bytes, encrypt: bool, entropy: bytes = b"") -> bytes:
+    """XOR "encryption" that, like DPAPI, refuses data made with other entropy."""
+    tag = hashlib.sha1(entropy).digest()[:4]
+    if encrypt:
+        return tag + bytes(byte ^ 0x5A for byte in data)
+    if data[:4] != tag:
+        raise OSError("fake DPAPI: wrong entropy")
+    return bytes(byte ^ 0x5A for byte in data[4:])
+
+
 class FakePipe:
     """File-backed stand-in for :class:`corridoor.pipes.SecretPipe`.
 
@@ -167,8 +179,8 @@ class SessionTestCase(unittest.TestCase):
         patch("corridoor.store.SECRET_DIR", self.secret_dir)
         patch("corridoor.store.SETTINGS_FILE", self.secret_dir / "settings.bin")
         patch("corridoor.store.PROFILE_FILE", self.secret_dir / "profile.bin")
-        patch("corridoor.winapi.dpapi",
-              lambda data, encrypt: bytes(byte ^ 0x5A for byte in data))
+        patch("corridoor.store.ENTROPY_FILE", self.secret_dir / "entropy.bin")
+        patch("corridoor.winapi.dpapi", fake_dpapi)
         patch("corridoor.winapi.single_instance", contextlib.nullcontext)
         # The "exit event" is a file: setting it creates the file, and the
         # fake OpenVPN in mode "serve" ends when it exists.
@@ -338,4 +350,4 @@ class SessionTestCase(unittest.TestCase):
     def stored_settings_json(self, values: dict) -> None:
         """Write raw settings into the store, as another version would have."""
         store.SETTINGS_FILE.write_bytes(
-            bytes(b ^ 0x5A for b in json.dumps(values).encode()))
+            fake_dpapi(json.dumps(values).encode(), encrypt=True))

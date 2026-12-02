@@ -6,7 +6,7 @@ from dataclasses import replace
 from corridoor import store
 from corridoor.errors import StepError
 from corridoor.settings import Settings
-from tests.support import SessionTestCase
+from tests.support import SessionTestCase, fake_dpapi
 
 
 class StoreTest(SessionTestCase):
@@ -49,6 +49,26 @@ class StoreTest(SessionTestCase):
         self.write_profile("client\nplugin evil.dll\n")
         with self.assertRaises(StepError):
             store.save_settings(self.settings)
+
+    def test_files_need_the_entropy(self) -> None:
+        self.assertTrue(store.ENTROPY_FILE.is_file())
+        with self.assertRaises(OSError):
+            fake_dpapi(store.SETTINGS_FILE.read_bytes(), encrypt=False)
+        store.ENTROPY_FILE.write_bytes(b"other")  # a lone settings.bin is useless
+        with self.assertRaises(OSError):
+            store.load_settings()
+
+    def test_old_files_are_upgraded(self) -> None:
+        store.ENTROPY_FILE.unlink()
+        store.SETTINGS_FILE.write_bytes(fake_dpapi(
+            b'{"host": "legacy"}', encrypt=True))
+        store.PROFILE_FILE.write_bytes(fake_dpapi(b"client\n", encrypt=True))
+        self.assertEqual(store.load_settings(), Settings(host="legacy"))
+        self.assertIn("client", store.load_profile(self.settings).text)
+        for path in (store.SETTINGS_FILE, store.PROFILE_FILE):
+            with self.assertRaises(OSError):  # no longer the old format
+                fake_dpapi(path.read_bytes(), encrypt=False)
+        self.assertEqual(store.load_settings(), Settings(host="legacy"))
 
     def test_remove_temp_files(self) -> None:
         leftover = self.secret_dir / "tmp_old.txt"

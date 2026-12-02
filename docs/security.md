@@ -7,6 +7,7 @@ Administrators and SYSTEM.
 |---|---|
 | `settings.bin` | settings and passwords, DPAPI-encrypted |
 | `profile.bin` | profile copy, DPAPI-encrypted |
+| `entropy.bin` | random extra secret mixed into the DPAPI key of the two files above |
 | `corridoor.log` | **unencrypted** log; the launcher does not write passwords to it |
 | `tmp_*.txt` | temporary plain-text profile and passwords (not used for data sent through a pipe), deleted when the session ends |
 
@@ -20,6 +21,11 @@ Leftover temporary files from a killed session are removed at the next start.
 - Pipes keep secrets off the disk. They remain in plain text in the memory of the
   launcher and the client programs. A profile that is not copied stays your own file.
 - DPAPI binds the data to the Windows account that saved it.
+- The extra entropy (`entropy.bin` plus a fixed label in the code) is **hardening, not
+  strong protection**: a lone copy of `settings.bin` or `profile.bin`, or a generic DPAPI
+  tool, cannot open the files. Someone who has the whole folder, this public code and
+  the same Windows account can. If `entropy.bin` is lost, the saved settings cannot be
+  read and must be entered again. Files from older versions are upgraded on first load.
 - Local storage cannot protect secrets from an attacker with administrator rights.
 - Only the launcher and OpenVPN run elevated. PuTTY, HopToDesk and FileZilla are
   **started without administrator rights** (setting *Start PuTTY, HopToDesk and

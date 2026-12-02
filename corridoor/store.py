@@ -4,6 +4,7 @@ Files in ``SECRET_DIR``:
 
 * ``settings.bin``  DPAPI-encrypted settings including the passwords
 * ``profile.bin``   optional DPAPI-encrypted copy of the .ovpn profile
+* ``entropy.bin``   random extra secret mixed into the DPAPI key of both files
 * ``corridoor.log`` plain-text log (never contains passwords)
 * ``tmp_*.txt``     short-lived plain-text secrets of a running session
 
@@ -29,6 +30,8 @@ SECRET_DIR: Path = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "
 SETTINGS_FILE: Path = SECRET_DIR / "settings.bin"
 PROFILE_FILE: Path = SECRET_DIR / "profile.bin"
 LOG_FILE: Path = SECRET_DIR / "corridoor.log"
+ENTROPY_FILE: Path = SECRET_DIR / "entropy.bin"
+ENTROPY_LABEL: bytes = b"Corridoor/1"
 
 # Names the user can choose; "debug" prints nearly everything (never passwords).
 LOG_LEVELS: dict[str, int] = {"info": logging.INFO, "debug": logging.DEBUG}
@@ -78,6 +81,59 @@ def remove_temp_files() -> None:
         leftover.unlink(missing_ok=True)
 
 
+def _entropy(create: bool) -> bytes:
+    """Return the DPAPI entropy: a fixed label plus the random per-install secret.
+
+    Obscurity, not strong protection: it stops generic DPAPI tools and a lone
+    copy of ``settings.bin``, but not someone who has the folder and this code.
+
+    Args:
+        create: Generate the random part if it does not exist yet.
+
+    Returns:
+        The entropy, or empty bytes if there is none and ``create`` is false.
+    """
+    if ENTROPY_FILE.is_file():
+        return ENTROPY_LABEL + ENTROPY_FILE.read_bytes()
+    if not create:
+        return b""
+    ENTROPY_FILE.write_bytes(os.urandom(32))
+    return ENTROPY_LABEL + ENTROPY_FILE.read_bytes()
+
+
+def _protect(data: bytes) -> bytes:
+    """Encrypt ``data`` with DPAPI and the per-install entropy."""
+    return winapi.dpapi(data, encrypt=True, entropy=_entropy(create=True))
+
+
+def _unprotect(blob: bytes) -> tuple[bytes, bool]:
+    """Decrypt ``blob``; fall back to the old format without entropy.
+
+    Returns:
+        The plain bytes and whether they came from the old format (so the caller
+        can store them again in the new one).
+
+    Raises:
+        OSError: If neither format can be opened.
+    """
+    entropy = _entropy(create=False)
+    try:
+        return winapi.dpapi(blob, encrypt=False, entropy=entropy), not entropy
+    except OSError:
+        if not entropy:
+            raise
+    return winapi.dpapi(blob, encrypt=False), True
+
+
+def _migrate(path: Path, plain: bytes) -> None:
+    """Re-store an old-format file with entropy; failure only logs a warning."""
+    try:
+        path.write_bytes(_protect(plain))
+        log.info("%s re-encrypted with the extra entropy.", path.name)
+    except OSError as error:
+        log.warning("Could not upgrade %s: %s", path.name, error)
+
+
 def load_settings() -> Optional[Settings]:
     """Return the saved settings, or None if nothing has been saved yet.
 
@@ -86,7 +142,10 @@ def load_settings() -> Optional[Settings]:
     """
     if not SETTINGS_FILE.is_file():
         return None
-    stored = json.loads(winapi.dpapi(SETTINGS_FILE.read_bytes(), encrypt=False))
+    raw, legacy = _unprotect(SETTINGS_FILE.read_bytes())
+    if legacy:
+        _migrate(SETTINGS_FILE, raw)
+    stored = json.loads(raw)
     known = {field.name for field in fields(Settings)}
     settings = Settings(**{key: value for key, value in stored.items() if key in known})
     apply_log_level(settings.log_level)
@@ -110,7 +169,7 @@ def save_settings(settings: Settings) -> None:
         if source.is_file():
             bundle = bundle_profile(source)
             check_profile(bundle)
-            PROFILE_FILE.write_bytes(winapi.dpapi(bundle.encode("utf-8"), encrypt=True))
+            PROFILE_FILE.write_bytes(_protect(bundle.encode("utf-8")))
             log.info("Profile copied into the encrypted store.")
         elif not (PROFILE_FILE.is_file() and previous
                   and previous.profile_file == settings.profile_file):
@@ -118,7 +177,7 @@ def save_settings(settings: Settings) -> None:
     else:
         PROFILE_FILE.unlink(missing_ok=True)
     raw = json.dumps(asdict(settings)).encode("utf-8")
-    SETTINGS_FILE.write_bytes(winapi.dpapi(raw, encrypt=True))
+    SETTINGS_FILE.write_bytes(_protect(raw))
     apply_log_level(settings.log_level)
     log.info("Settings saved.")
     log.debug("Settings: %s", settings.masked())
@@ -138,7 +197,10 @@ def load_profile(settings: Settings) -> Profile:
     log.debug("loading the profile from %s",
               "the encrypted store" if settings.copy_profile else settings.profile_file)
     if settings.copy_profile:
-        text = winapi.dpapi(PROFILE_FILE.read_bytes(), encrypt=False).decode("utf-8")
+        plain, legacy = _unprotect(PROFILE_FILE.read_bytes())
+        if legacy:
+            _migrate(PROFILE_FILE, plain)
+        text = plain.decode("utf-8")
     else:
         path = Path(settings.profile_file).resolve()
         text = path.read_text("utf-8-sig", errors="replace")

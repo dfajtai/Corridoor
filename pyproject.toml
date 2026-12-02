@@ -1,6 +1,6 @@
 [project]
 name = "corridoor"
-version = "0.2"
+version = "0.3"
 description = "Windows launcher: OpenVPN split tunnel to a single host, then PuTTY SSH, HopToDesk and FileZilla (SFTP) sessions."
 readme = "README.md"
 license = "MIT"

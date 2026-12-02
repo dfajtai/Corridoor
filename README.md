@@ -110,7 +110,7 @@ githooks\install.ps1
 ```
 
 The second command (once per clone) enables the git hook that keeps the version
-current. The version is `0.2.<commit id>`: the base `0.2` is the first line of the
+current. The version is `0.3.<commit id>`: the base `0.3` is the first line of the
 `VERSION` file and changes only on request, the commit id is written by the
 post-commit hook (and by `build.ps1`) into the untracked file
 `corridoor/_version.py`. It is shown in every window title, in the first log line

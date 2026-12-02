@@ -59,11 +59,11 @@ the log records into its text box with a queue.
 
 ## Version
 
-`VERSION` (tracked) holds the base, for example `0.2`; it changes only on request.
+`VERSION` (tracked) holds the base, for example `0.3`; it changes only on request.
 The commit id cannot be part of the commit it names, so `githooks/post-commit`
-writes `corridoor/_version.py` (`__version__ = "0.2.ab12cd3"`) *after* each commit,
+writes `corridoor/_version.py` (`__version__ = "0.3.ab12cd3"`) *after* each commit,
 and `build.ps1` writes it before a build. That file is listed in `.gitignore`, so the
-working tree stays clean. Without it, `version.get_version()` returns `0.2.dev`.
+working tree stays clean. Without it, `version.get_version()` returns `0.3.dev`.
 `githooks/install.ps1` enables the hook (`core.hooksPath`), because `.git/hooks`
 is not cloned.
 

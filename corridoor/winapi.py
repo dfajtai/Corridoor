@@ -50,12 +50,14 @@ class DataBlob(ctypes.Structure):
     _fields_ = [("size", ctypes.c_uint32), ("data", ctypes.c_void_p)]
 
 
-def dpapi(data: bytes, encrypt: bool) -> bytes:
+def dpapi(data: bytes, encrypt: bool, entropy: bytes = b"") -> bytes:
     """Encrypt or decrypt bytes with DPAPI, bound to the current Windows user.
 
     Args:
         data: Plain bytes (encrypt) or protected bytes (decrypt).
         encrypt: Direction of the operation.
+        entropy: Optional extra secret mixed into the key. Data protected with it
+            cannot be opened by generic DPAPI tools, only with the same entropy.
 
     Returns:
         The transformed bytes.
@@ -71,6 +73,9 @@ def dpapi(data: bytes, encrypt: bool) -> bytes:
     buffer = ctypes.create_string_buffer(data, len(data))
     source = DataBlob(len(data), ctypes.cast(buffer, ctypes.c_void_p))
     result = DataBlob()
+    entropy_buffer = ctypes.create_string_buffer(entropy, len(entropy))
+    entropy_blob = DataBlob(len(entropy), ctypes.cast(entropy_buffer, ctypes.c_void_p))
+    entropy_argument = ctypes.byref(entropy_blob) if entropy else None
 
     function = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
     blob_pointer = ctypes.POINTER(DataBlob)
@@ -78,7 +83,7 @@ def dpapi(data: bytes, encrypt: bool) -> bytes:
                          ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32,
                          blob_pointer]
     function.restype = ctypes.c_int
-    if not function(ctypes.byref(source), None, None, None, None,
+    if not function(ctypes.byref(source), None, entropy_argument, None, None,
                     CRYPTPROTECT_UI_FORBIDDEN, ctypes.byref(result)):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
