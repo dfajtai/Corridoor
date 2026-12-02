@@ -50,6 +50,12 @@ if {calls!r}:
 if args[:1] == ["--version"]:
     print("OpenVPN fake")
     sys.exit(0)
+def nap(seconds):
+    # Like the real OpenVPN, leave early when the launcher signals the exit event.
+    event = args[args.index("--service") + 1] if "--service" in args else None
+    end = time.time() + seconds
+    while time.time() < end and not (event and os.path.exists(event)):
+        time.sleep(0.02)
 def pipe_value(option):
     return option in args and "pipe-" in args[args.index(option) + 1]
 if {reject!r} == "any":
@@ -67,10 +73,10 @@ if mode == "noisy":
                  "TLS: Initial packet from 127.0.0.1"):
         print(line, flush=True)
     print({ready!r}, flush=True)
-    time.sleep({sleep!r})
+    nap({sleep!r})
 elif mode == "ready":
     print({ready!r}, flush=True)
-    time.sleep({sleep!r})
+    nap({sleep!r})
 elif mode == "serve":
     # Runs until the launcher signals the exit event (a file in the tests).
     print({ready!r}, flush=True)
@@ -82,11 +88,11 @@ elif mode == "auth_failed":
     sys.exit(1)
 elif mode == "auth_failed_hang":
     print("AUTH_FAILED", flush=True)
-    time.sleep({sleep!r})
+    nap({sleep!r})
 elif mode == "exit":
     sys.exit(1)
 elif mode == "hang":
-    time.sleep({sleep!r})
+    nap({sleep!r})
 """
 
 PLINK_SCRIPT = """
