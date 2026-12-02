@@ -340,18 +340,21 @@ class Session:
         def forward_log() -> None:
             """Drain the output (a full pipe would block OpenVPN) and log it."""
             assert process.stdout is not None
-            for line in process.stdout:
-                text = line.rstrip()
-                news = any(fragment in text.lower() for fragment in VPN_NEWS)
-                log.log(logging.INFO if news else logging.DEBUG,
-                        "  openvpn: %s", text)
-                if "AUTH_FAILED" in line:
-                    self.auth_failed = True
-                for fragment, hint in VPN_HINTS.items():
-                    if fragment in line:
-                        log.warning("  hint: %s", hint)
-                if READY_MARKER in line:
-                    ready.set()
+            try:
+                for line in process.stdout:
+                    text = line.rstrip()
+                    news = any(fragment in text.lower() for fragment in VPN_NEWS)
+                    log.log(logging.INFO if news else logging.DEBUG,
+                            "  openvpn: %s", text)
+                    if "AUTH_FAILED" in line:
+                        self.auth_failed = True
+                    for fragment, hint in VPN_HINTS.items():
+                        if fragment in line:
+                            log.warning("  hint: %s", hint)
+                    if READY_MARKER in line:
+                        ready.set()
+            finally:
+                process.stdout.close()  # at the end of the output, else it leaks
 
         self.log_reader = threading.Thread(target=forward_log, daemon=True)
         self.log_reader.start()

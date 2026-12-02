@@ -202,6 +202,16 @@ class SessionTestCase(unittest.TestCase):
         self.ping_reply = True
         patch("corridoor.net.ping", lambda address: self.ping_reply)
         bin_dir = self.bin_dir
+        started: list[subprocess.Popen] = []
+
+        def stop_leftovers() -> None:
+            """End programs that a test left running (HopToDesk is never killed)."""
+            for process in started:
+                if process.poll() is None:
+                    process.kill()
+                process.wait()
+
+        self.addCleanup(stop_leftovers)
 
         class ScriptAwarePopen(subprocess.Popen):
             """Start scripts of the fake bin folder with this interpreter."""
@@ -211,6 +221,7 @@ class SessionTestCase(unittest.TestCase):
                         and Path(str(args[0])).parent == bin_dir):
                     args = [sys.executable, *args]
                 super().__init__(args, *more, **options)
+                started.append(self)
 
         patch("subprocess.Popen", ScriptAwarePopen)
 
